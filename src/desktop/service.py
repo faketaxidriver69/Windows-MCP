@@ -148,7 +148,7 @@ class Desktop:
         if name.endswith('.exe'):
             response,status=self.execute_command(f'Start-Process {appid}')
         else:
-            response,status=self.execute_command(f'Start-Process shell:AppsFolder\\{appid}')
+            response,status=self.execute_command(f'Start-Process "shell:AppsFolder\\{appid}"')
         return response,status
     
     def switch_app(self,name:str='',handle:int=None):
