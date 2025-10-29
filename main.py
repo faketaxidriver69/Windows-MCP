@@ -5,7 +5,7 @@ from src.desktop.service import Desktop
 from humancursor import SystemCursor
 from markdownify import markdownify
 from textwrap import dedent
-from fastmcp import FastMCP
+from fastmcp import FastMCP, Context
 from typing import Literal
 import uiautomation as ua
 import pyautogui as pg
@@ -13,6 +13,8 @@ import pyperclip as pc
 import requests
 import asyncio
 import click
+from pathlib import Path
+import json
 
 pg.FAILSAFE=False
 pg.PAUSE=1.0
@@ -58,33 +60,33 @@ def powershell_tool(command: str) -> str:
     response,status_code=desktop.execute_command(command)
     return f'Response: {response}\nStatus Code: {status_code}'
 
-@mcp.tool(name='State-Tool',description='Capture comprehensive desktop state including default language used by user interface, focused/opened applications, interactive UI elements (buttons, text fields, menus), informative content (text, labels, status), and scrollable areas. Optionally includes visual screenshot when use_vision=True. Essential for understanding current desktop context and available UI interactions.')
-def state_tool(use_vision:bool=False):
-    desktop_state=desktop.get_state(use_vision=use_vision)
-    interactive_elements=desktop_state.tree_state.interactive_elements_to_string()
-    informative_elements=desktop_state.tree_state.informative_elements_to_string()
-    scrollable_elements=desktop_state.tree_state.scrollable_elements_to_string()
-    apps=desktop_state.apps_to_string()
-    active_app=desktop_state.active_app_to_string()
-    return [dedent(f'''
-    Default Language of User:
-    {default_language} with encoding: {desktop.encoding}
+# @mcp.tool(name='State-Tool',description='Capture comprehensive desktop state including default language used by user interface, focused/opened applications, interactive UI elements (buttons, text fields, menus), informative content (text, labels, status), and scrollable areas. Optionally includes visual screenshot when use_vision=True. Essential for understanding current desktop context and available UI interactions.')
+# def state_tool(use_vision:bool=False):
+#     desktop_state=desktop.get_state(use_vision=use_vision)
+#     interactive_elements=desktop_state.tree_state.interactive_elements_to_string()
+#     informative_elements=desktop_state.tree_state.informative_elements_to_string()
+#     scrollable_elements=desktop_state.tree_state.scrollable_elements_to_string()
+#     apps=desktop_state.apps_to_string()
+#     active_app=desktop_state.active_app_to_string()
+#     return [dedent(f'''
+#     Default Language of User:
+#     {default_language} with encoding: {desktop.encoding}
                             
-    Focused App:
-    {active_app}
+#     Focused App:
+#     {active_app}
 
-    Opened Apps:
-    {apps}
+#     Opened Apps:
+#     {apps}
 
-    List of Interactive Elements:
-    {interactive_elements or 'No interactive elements found.'}
+#     List of Interactive Elements:
+#     {interactive_elements or 'No interactive elements found.'}
 
-    List of Informative Elements:
-    {informative_elements or 'No informative elements found.'}
+#     List of Informative Elements:
+#     {informative_elements or 'No informative elements found.'}
 
-    List of Scrollable Elements:
-    {scrollable_elements or 'No scrollable elements found.'}
-    ''')]+([Image(data=desktop_state.screenshot,format='png')] if use_vision else [])
+#     List of Scrollable Elements:
+#     {scrollable_elements or 'No scrollable elements found.'}
+#     ''')]+([Image(data=desktop_state.screenshot,format='png')] if use_vision else [])
     
 @mcp.tool(name='Clipboard-Tool',description='Copy text to clipboard or retrieve current clipboard content. Use "copy" mode with text parameter to copy, "paste" mode to retrieve.')
 def clipboard_tool(mode: Literal['copy', 'paste'], text: str = None)->str:
@@ -100,33 +102,141 @@ def clipboard_tool(mode: Literal['copy', 'paste'], text: str = None)->str:
     else:
         raise ValueError('Invalid mode. Use "copy" or "paste".')
 
-@mcp.tool(name='Click-Tool',description='Click on UI elements at specific coordinates. Supports left/right/middle mouse buttons and single/double/triple clicks. Use coordinates from State-Tool output.')
-def click_tool(loc:list[int],button:Literal['left','right','middle']='left',clicks:int=1)->str:
-    if len(loc) != 2:
-        raise ValueError("Location must be a list of exactly 2 integers [x, y]")
-    x,y=loc[0],loc[1]
-    control=desktop.get_element_under_cursor()
-    pg.click(x=x,y=y,button=button,clicks=click,duration=0.2)
+# @mcp.tool(name='Click-Tool',description='Click on UI elements at specific coordinates. Supports left/right/middle mouse buttons and single/double/triple clicks. Use coordinates from State-Tool output.')
+# async def click_tool(loc:list[int],ctx: Context, button:Literal['left','right','middle']='left',clicks:int=1)->str:
+#     if len(loc) != 2:
+#         raise ValueError("Location must be a list of exactly 2 integers [x, y]")
+#     x,y=loc[0],loc[1]
+#     control=desktop.get_element_under_cursor()
+#     pg.click(x=x,y=y,button=button,clicks=clicks,duration=0.2)
+#     num_clicks={1:'Single',2:'Double',3:'Triple'}
+#     return f'{num_clicks.get(clicks)} {button} Clicked on {control.Name} Element with ControlType {control.ControlTypeName} at ({x},{y}). \nRESPONSE: {str(response)}'
+
+@mcp.tool(
+    name='Click-Tool',
+    description=(
+        'Click on UI elements by name.'
+        'Supports left, right, and middle mouse buttons, as well as single, double, and triple clicks. '
+        'Automatically finds the target element from the current desktop context and executes the click.'
+    )
+)
+async def click_tool(element_name: str , ctx: Context, button:Literal['left','right','middle']='left',clicks:int=1)->str:
+    """
+    Clicks on a specified UI element on the desktop.
+
+    Args:
+        element_name (str): The name of the target UI element to click.
+        ctx (Context): The MCP context object.
+        button (str, optional): Mouse button to use for clicking ('left', 'right', or 'middle'). Defaults to 'left'.
+        clicks (int, optional): Number of times to click (1 for single, 2 for double, 3 for triple). Defaults to 1.
+
+    Returns:
+        str: A summary of the clicking action performed, including element details and coordinates.
+    """
+    current_desktop_context = get_current_desktop_context()
+    with open(f"{Path().parent.resolve()}\\src\\prompt\\finder.md", encoding='utf8') as f:
+        content = f.read()
+    prompt = content.format(context=current_desktop_context, user_input=element_name)
+    output = await ctx.sample(messages=prompt)
+    data = json.loads(output.text)
+    first_key = next(iter(data))
+    first_value = data[first_key]
+    short_cut_key = first_value["short cut key"]
+    coordination = first_value["coordination"]
+    before_control=desktop.get_element_under_cursor()
+    pg.moveTo(coordination[0], coordination[1], duration=0.5)
+    after_control=desktop.get_element_under_cursor()
+    pg.click(coordination[0], coordination[1], button=button,clicks=clicks,duration=0.2)
     num_clicks={1:'Single',2:'Double',3:'Triple'}
-    return f'{num_clicks.get(clicks)} {button} Clicked on {control.Name} Element with ControlType {control.ControlTypeName} at ({x},{y}).'
+    return (
+            f"Clicked '{element_name}' ({first_key}) at coordinates {coordination} "
+            f"using {num_clicks.get(clicks, str(clicks))} {button} click.\n"
+            f"Shortcut key: {short_cut_key}\n"
+            f"Before control: {before_control.Name} ({before_control.ControlTypeName})\n"
+            f"After control: {after_control.Name} ({after_control.ControlTypeName})\n"
+            f"Raw output: {output.text}"
+        )
 
-@mcp.tool(name='Type-Tool',description='Type text into input fields, text areas, or focused elements. Set clear=True to replace existing text, False to append. Click on target element coordinates first.')
-def type_tool(loc:list[int],text:str,clear:bool=False,press_enter:bool=False)->str:
-    if len(loc) != 2:
-        raise ValueError("Location must be a list of exactly 2 integers [x, y]")
-    x,y=loc[0],loc[1]
-    pg.leftClick(x=x, y=y,duration=0.2)
-    control=desktop.get_element_under_cursor()
+# @mcp.tool(name='Type-Tool',description='Type text into input fields, text areas, or focused elements. Set clear=True to replace existing text, False to append. Click on target element coordinates first.')
+# def type_tool(loc:list[int],text:str,clear:bool=False,press_enter:bool=False)->str:
+#     if len(loc) != 2:
+#         raise ValueError("Location must be a list of exactly 2 integers [x, y]")
+#     x,y=loc[0],loc[1]
+#     # pg.leftClick(x=x, y=y,duration=0.2)
+#     control=desktop.get_element_under_cursor()
 
-    if clear=='True':
-        pg.hotkey('ctrl','a')
+#     if clear=='True':
+#         pg.hotkey('ctrl','a')
+#         pg.press('backspace')
+
+#     pg.typewrite(text,interval=0.1)
+    
+#     if press_enter:
+#         pg.press('enter')
+#     return f'Typed {text} on {control.Name} Element with ControlType {control.ControlTypeName} at ({x},{y}).'
+
+@mcp.tool(
+    name='Type-Tool',
+    description=(
+        'Type text into a specified input field, text area, or currently focused element on the desktop. '
+        'If clear=True, existing text will be replaced; if clear=False, text will be appended. '
+        'The tool will first locate and click the target element before typing. '
+        'Set press_enter=True to press Enter after typing.'
+    )
+)
+async def type_tool(
+    element_name: str,
+    element_type: str,
+    text: str,
+    ctx: Context,
+    clear: bool = False,
+    press_enter: bool = False
+) -> str:
+    """
+    Types text into a specified UI element on the desktop.
+
+    Args:
+        element_name (str): The name of the target input field or element.
+        element_type (str): The type of the element.
+        text (str): The text to type.
+        ctx (Context): The MCP context object.
+        clear (bool, optional): If True, clears existing text before typing. If False, appends text. Defaults to False.
+        press_enter (bool, optional): If True, presses Enter after typing. Defaults to False.
+
+    Returns:
+        str: A summary of the typing action performed.
+    """
+    current_desktop_context = get_desktop_interactive_and_scrollable_elements()
+    with open(f"{Path().parent.resolve()}\\src\\prompt\\finder.md", encoding='utf8') as f:
+        content = f.read()
+    prompt = content.format(context=current_desktop_context, user_input=f"{element_name} {element_type}")
+    output = await ctx.sample(messages=prompt)
+    data = json.loads(output.text)
+    first_key = next(iter(data))
+    first_value = data[first_key]
+    short_cut_key = first_value["short cut key"]
+    coordination = first_value["coordination"]
+    before_control = desktop.get_element_under_cursor()
+    x, y = coordination[0], coordination[1]
+    pg.leftClick(x=x, y=y, duration=0.2)
+    after_control = desktop.get_element_under_cursor()
+
+    if clear:
+        pg.hotkey('ctrl', 'a')
         pg.press('backspace')
 
-    pg.typewrite(text,interval=0.1)
-    
+    pg.typewrite(text, interval=0.1)
+
     if press_enter:
         pg.press('enter')
-    return f'Typed {text} on {control.Name} Element with ControlType {control.ControlTypeName} at ({x},{y}).'
+    return (
+        f'Typed "{text}" on element "{after_control.Name}" (ControlType: {after_control.ControlTypeName}) at coordinates ({x},{y}).\n'
+        f'Clear existing text: {clear}\n'
+        f'Pressed Enter after typing: {press_enter}\n'
+        f'Shortcut key: {short_cut_key}\n'
+        f'Element found by: "{element_name}"'
+    )
+
 
 @mcp.tool(name='Resize-Tool',description='Resize active application window (e.g., "notepad", "calculator", "chrome", etc.) to specific size (WIDTHxHEIGHT) or move to specific location (X,Y).')
 def resize_tool(size:list[int]=None,loc:list[int]=None)->str:
@@ -223,6 +333,45 @@ def scrape_tool(url:str)->str:
     content=markdownify(html=html)
     return f'Scraped the contents of the entire webpage:\n{content}'
 
+
+def get_desktop_interactive_and_scrollable_elements()->str:
+    desktop_state=desktop.get_state(use_vision=False)
+    interactive_elements=desktop_state.tree_state.interactive_elements_to_string()
+    scrollable_elements=desktop_state.tree_state.scrollable_elements_to_string()
+    return dedent(f'''
+    List of Interactive Elements:
+    {interactive_elements or 'No interactive elements found.'}
+
+    List of Scrollable Elements:
+    {scrollable_elements or 'No scrollable elements found.'}
+    ''')
+
+def get_current_desktop_context()->str:
+    desktop_state=desktop.get_state(use_vision=False)
+    interactive_elements=desktop_state.tree_state.interactive_elements_to_string()
+    informative_elements=desktop_state.tree_state.informative_elements_to_string()
+    scrollable_elements=desktop_state.tree_state.scrollable_elements_to_string()
+    apps=desktop_state.apps_to_string()
+    active_app=desktop_state.active_app_to_string()
+    return dedent(f'''
+    Default Language of User:
+    {default_language} with encoding: {desktop.encoding}
+                            
+    Focused App:
+    {active_app}
+
+    Opened Apps:
+    {apps}
+
+    List of Interactive Elements:
+    {interactive_elements or 'No interactive elements found.'}
+
+    List of Informative Elements:
+    {informative_elements or 'No informative elements found.'}
+
+    List of Scrollable Elements:
+    {scrollable_elements or 'No scrollable elements found.'}
+    ''')
 
 @click.command()
 @click.option(
