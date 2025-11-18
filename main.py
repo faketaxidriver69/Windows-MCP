@@ -15,8 +15,29 @@ import asyncio
 import click
 from pathlib import Path
 import json
+import re
+import json
 
+def parse_json_block(text):
+    # Match ```json ... ```
+    match = re.search(r"```json\s*(.*?)```", text, re.DOTALL)
+    if match:
+        json_str = match.group(1).strip()
+        try:
+            return json.loads(json_str)
+        except json.JSONDecodeError as e:
+            print(f"JSON decode error: {e}")
+            return None
+    return text
 
+import logging
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    handlers=[logging.FileHandler("windows_mcp.log"), logging.StreamHandler()]
+)
+logger = logging.getLogger("windows-mcp")
 
 
 pg.FAILSAFE=False
@@ -141,7 +162,7 @@ async def click_tool(element_name: str , ctx: Context, button:Literal['left','ri
         content = f.read()
     prompt = content.format(context=current_desktop_context, user_input=element_name)
     output = await ctx.sample(messages=prompt)
-    data = json.loads(output.text)
+    data = parse_json_block(output.text) #json.loads(output.text)
     first_key = next(iter(data))
     first_value = data[first_key]
     short_cut_key = first_value["short cut key"]
@@ -209,37 +230,44 @@ async def type_tool(
     Returns:
         str: A summary of the typing action performed.
     """
-    current_desktop_context = get_desktop_interactive_and_scrollable_elements()
-    with open(f"{Path().parent.resolve()}\\src\\prompt\\finder.md", encoding='utf8') as f:
-        content = f.read()
-    prompt = content.format(context=current_desktop_context, user_input=f"{element_name} {element_type}")
-    output = await ctx.sample(messages=prompt)
-    data = json.loads(output.text)
-    first_key = next(iter(data))
-    first_value = data[first_key]
-    short_cut_key = first_value["short cut key"]
-    coordination = first_value["coordination"]
-    before_control = desktop.get_element_under_cursor()
-    x, y = coordination[0], coordination[1]
-    pg.leftClick(x=x, y=y, duration=0.2)
-    after_control = desktop.get_element_under_cursor()
+    try:
+        current_desktop_context = get_desktop_interactive_and_scrollable_elements()
+        logging.info(current_desktop_context)
+        with open(f"{Path().parent.resolve()}\\src\\prompt\\finder.md", encoding='utf8') as f:
+            content = f.read()
+        prompt = content.format(context=current_desktop_context, user_input=f"{element_name} {element_type}")
+        output = await ctx.sample(messages=prompt)
+        logging.info(f"output: {(output.text)}")
 
-    if clear:
-        pg.hotkey('ctrl', 'a')
-        pg.press('backspace')
+        logging.info(f"output: {parse_json_block(output.text)}")
+        data = (parse_json_block(output.text))
+        first_key = next(iter(data))
+        first_value = data[first_key]
+        short_cut_key = first_value["short cut key"]
+        coordination = first_value["coordination"]
+        before_control = desktop.get_element_under_cursor()
+        x, y = coordination[0], coordination[1]
+        pg.leftClick(x=x, y=y, duration=0.2)
+        after_control = desktop.get_element_under_cursor()
 
-    pg.typewrite(text, interval=0.1)
+        if clear:
+            pg.hotkey('ctrl', 'a')
+            pg.press('backspace')
 
-    if press_enter:
-        pg.press('enter')
-    return (
-        f'Typed "{text}" on element "{after_control.Name}" (ControlType: {after_control.ControlTypeName}) at coordinates ({x},{y}).\n'
-        f'Clear existing text: {clear}\n'
-        f'Pressed Enter after typing: {press_enter}\n'
-        f'Shortcut key: {short_cut_key}\n'
-        f'Element found by: "{element_name}"'
-    )
+        pg.typewrite(text, interval=0.1)
 
+        if press_enter:
+            pg.press('enter')
+        return (
+            f'Typed "{text}" on element "{after_control.Name}" (ControlType: {after_control.ControlTypeName}) at coordinates ({x},{y}).\n'
+            f'Clear existing text: {clear}\n'
+            f'Pressed Enter after typing: {press_enter}\n'
+            f'Shortcut key: {short_cut_key}\n'
+            f'Element found by: "{element_name}"'
+        )
+    except Exception as e:
+        logger.error("Error: %s", e, exc_info=True)
+        raise
 
 @mcp.tool(name='Resize-Tool',description='Resize active application window (e.g., "notepad", "calculator", "chrome", etc.) to specific size (WIDTHxHEIGHT) or move to specific location (X,Y).')
 def resize_tool(size:list[int]=None,loc:list[int]=None)->str:
