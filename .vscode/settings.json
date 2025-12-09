@@ -1,0 +1,8 @@
+{
+    "chat.mcp.serverSampling": {
+        "Testing/.vscode/mcp.json: mcp_local": {
+            "allowedDuringChat": true,
+            "allowedOutsideChat": true
+        }
+    }
+}
